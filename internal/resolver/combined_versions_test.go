@@ -7,6 +7,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/releaseparse"
 )
 
 func combinedReleases() []core.Release {
@@ -62,6 +63,44 @@ func resolveID(t *testing.T, svc *Service, req core.ResolveRequest) string {
 		t.Fatal(err)
 	}
 	return res.Release.ID
+}
+
+// A release that only says DUAL may carry the viewer's first language, so it
+// beats a better encode known to lack it, but not a copy that names it.
+func TestCombinedVersionsBareDualMenuAndPlay(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.CombinedVersions = true
+	english := combinedReleases()[1]
+	dual := rel("hddual", "The.Signal.1999.1080p.HDTV.x264.DUAL-TWO", 4000)
+	spanish := rel("hdspa", "The.Signal.1999.1080p.HDTV.x264.SPANISH-THREE", 3000)
+	if got := releaseparse.Parse(dual.Name).Languages; !slices.Equal(got, []string{releaseparse.LanguageDual}) {
+		t.Fatalf("fixture languages = %v, want only dual", got)
+	}
+	for _, tc := range []struct {
+		langs    []string
+		releases []core.Release
+		want     string
+	}{
+		{langs: []string{"es", "en"}, releases: []core.Release{english, dual}, want: dual.ID},
+		{langs: []string{"es"}, releases: []core.Release{english, dual}, want: dual.ID},
+		{langs: []string{"es", "en"}, releases: []core.Release{english, dual, spanish}, want: spanish.ID},
+	} {
+		svc := combinedService(t, cfg, tc.releases)
+		req := combinedRequest(tc.langs...)
+		primeSearchCache(t, svc, appleTVCaps())
+		_, menu := menuByLabel(t, svc, req)
+		if got, auto := menu["1080p"].Release.ID, menu["Auto"].Release.ID; got != tc.want || auto != tc.want {
+			t.Fatalf("1080p %q auto %q, want %s", got, auto, tc.want)
+		}
+		if got := resolveID(t, svc, req); got != tc.want {
+			t.Fatalf("Play = %q, want %s", got, tc.want)
+		}
+		picked := req
+		picked.Prefer = menu["1080p"].ID
+		if got := resolveID(t, svc, picked); got != tc.want {
+			t.Fatalf("picked 1080p played %q, want %s", got, tc.want)
+		}
+	}
 }
 
 // The menu pick and the played release agree, for the 1080p slot and Auto.
@@ -191,6 +230,13 @@ func TestPreferLanguageCoverage(t *testing.T) {
 	uhd := cand("uhd", 2160, "english")
 	one := cand("one", 1080, "english")
 	both := cand("both", 1080, "english", "italian")
+	multi := cand("multi", 1080, "multi")
+	dual := cand("dual", 1080, "dual")
+	es := cand("es", 1080, "spanish")
+	de := cand("de", 1080, "german")
+	dualItalian := cand("dualit", 1080, "dual")
+	dualItalian.rel.SourceLanguage = "it"
+	spanishFirst := []string{"spanish", "english"}
 	for _, tc := range []struct {
 		name     string
 		in       []candidate
@@ -202,7 +248,28 @@ func TestPreferLanguageCoverage(t *testing.T) {
 	}{
 		{name: "more languages wins", in: []candidate{one, both}, want: []string{"both", "one"}},
 		{name: "tie keeps rank", in: []candidate{both, cand("both2", 1080, "italian", "english")}, want: []string{"both", "both2"}},
-		{name: "bare multi covers nothing", in: []candidate{one, cand("multi", 1080, "multi")}, want: []string{"one", "multi"}},
+		{name: "bare multi beats lacking the first language", in: []candidate{one, multi}, langs: spanishFirst, want: []string{"multi", "one"}},
+		{name: "bare dual beats lacking the first language", in: []candidate{one, dual}, langs: spanishFirst, want: []string{"dual", "one"}},
+		{name: "known first language beats bare multi", in: []candidate{multi, es}, langs: spanishFirst, want: []string{"es", "multi"}},
+		{name: "known first language beats bare dual", in: []candidate{dual, es}, langs: spanishFirst, want: []string{"es", "dual"}},
+		{name: "bare dual is unknown even for the original language", in: []candidate{dual, one}, want: []string{"one", "dual"}},
+		{name: "bare releases tie", in: []candidate{multi, dual}, want: []string{"multi", "dual"}},
+		{name: "bare releases tie, reversed", in: []candidate{dual, multi}, want: []string{"dual", "multi"}},
+		{
+			name: "bare beats lacking ranking's first language",
+			in:   []candidate{both, dual},
+			opts: coverageOptions{first: "german"}, want: []string{"dual", "both"},
+		},
+		{
+			name: "ranking's first language beats bare",
+			in:   []candidate{dual, de},
+			opts: coverageOptions{first: "german"}, want: []string{"de", "dual"},
+		},
+		{
+			name:  "source language names a bare dual",
+			in:    []candidate{dual, dualItalian},
+			langs: []string{"italian", "english"}, want: []string{"dualit", "dual"},
+		},
 		{name: "resolutions never swap", in: []candidate{uhd, one, both}, want: []string{"uhd", "both", "one"}},
 		{name: "slots of other tiers stay", in: []candidate{one, uhd, both}, want: []string{"both", "uhd", "one"}},
 		{name: "pin stays", in: []candidate{one, both}, pin: "one", want: []string{"one", "both"}},

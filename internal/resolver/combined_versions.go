@@ -9,6 +9,13 @@ import (
 	"github.com/braedonsaunders/ether/internal/releasepolicy"
 )
 
+// The tiers of languageCoverage, spaced above any score within one tier.
+const (
+	coverageLacksFirst   = 0       // known to lack the first wanted language
+	coverageUnknownAudio = 1 << 16 // a bare DUAL or MULTi
+	coverageHasFirst     = 2 << 16
+)
+
 // coverageOptions is what preferLanguageCoverage keeps from the request
 // besides the languages it counts.
 type coverageOptions struct {
@@ -41,9 +48,9 @@ func (s *Service) applyLanguageCoverage(req core.ResolveRequest, profile core.Qu
 }
 
 // preferLanguageCoverage puts, among releases of one resolution that are
-// equally acceptable, the one with the most of langs first. Candidates only
-// trade the places their own group already holds, so resolutions never
-// swap. The pinned release stays put and ties keep their rank. It returns a
+// equally acceptable, the one languageCoverage scores highest first.
+// Candidates only trade the places their own group already holds, so
+// resolutions never swap. The pinned release stays put and ties keep their rank. It returns a
 // new slice and records each candidate's coverage, so that later
 // equivalence checks do not swap in a release with fewer languages.
 func (s *Service) preferLanguageCoverage(ordered []candidate, langs []string, original, pinID string, opts coverageOptions) []candidate {
@@ -87,9 +94,9 @@ func (s *Service) preferLanguageCoverage(ordered []candidate, langs []string, or
 // declared outright. Comparing it would keep a dual-language release whose
 // copy of that language is only implied (MULTi.ITALIAN on an English title)
 // behind a single-language one. languageCoverage ranks the first languages
-// ahead of the count instead, so a release lacking one never passes a
-// release that has it. A viewer who prefers original audio keeps the field:
-// there it says how sure we are that the original track is present.
+// ahead of the count instead, so a release not known to have ranking's first
+// language never passes one that has it. A viewer who prefers original audio
+// keeps the field: there it says how sure we are that the original track is present.
 func sameCoverageGroup(a, b candidate, opts coverageOptions) bool {
 	if !opts.preferOriginal {
 		a.trackPreference, b.trackPreference = 0, 0
@@ -107,35 +114,49 @@ func sameCoverageGroup(a, b candidate, opts coverageOptions) bool {
 	return !opts.backingOff || (protocolOf(a.rel) == core.ProtocolUsenet) == (protocolOf(b.rel) == core.ProtocolUsenet)
 }
 
-// languageCoverage scores rel's audio: having ranking's first language,
-// then the viewer's, then how many of langs it has.
+// languageCoverage scores rel's audio: a release with ranking's first
+// language (else langs[0]) beats one whose languages are unknown, which beats
+// one without it. Known releases then rank by having the viewer's first
+// language, then by how many of langs they have.
 func (s *Service) languageCoverage(rel core.Release, langs []string, original, first string) int {
-	// A bare MULTi does not say which languages it carries, so without a
-	// probe or an indexer language it counts for none. The version label
+	// A bare DUAL or MULTi does not say which languages it carries, so
+	// without a probe or an indexer language it is unknown. The version label
 	// still assumes the original language.
-	if len(s.probedAudioLanguagesFor(rel)) == 0 && rel.SourceLanguage == "" && bareMulti(rel.Info) {
-		return 0
+	if len(s.probedAudioLanguagesFor(rel)) == 0 && rel.SourceLanguage == "" && unnamedMultiAudio(rel.Info) {
+		return coverageUnknownAudio
+	}
+	if first == "" {
+		first = langs[0]
 	}
 	audio := s.releaseAudioLanguages(rel, original)
-	const weight = 1 << 8 // above any count of languages
-	score := 0
+	const viewerFirst = 1 << 8 // above any count of languages
+	score := coverageLacksFirst
+	if languageCovered(audio, first) {
+		score = coverageHasFirst
+	}
+	if languageCovered(audio, langs[0]) {
+		score += viewerFirst
+	}
 	for _, lang := range langs {
 		if languageCovered(audio, lang) {
 			score++
 		}
 	}
-	if languageCovered(audio, langs[0]) {
-		score += weight
-	}
-	if languageCovered(audio, first) {
-		score += weight * weight
-	}
 	return score
 }
 
-func bareMulti(info core.ReleaseInfo) bool {
-	return slices.Contains(info.Languages, releaseparse.LanguageMulti) &&
-		!slices.ContainsFunc(info.Languages, func(l string) bool {
-			return l != "" && l != releaseparse.LanguageMulti && l != releaseparse.LanguageDual
-		})
+// unnamedMultiAudio reports a release tagged DUAL or MULTi that names no
+// language.
+func unnamedMultiAudio(info core.ReleaseInfo) bool {
+	tagged := false
+	for _, l := range info.Languages {
+		switch l {
+		case releaseparse.LanguageDual, releaseparse.LanguageMulti:
+			tagged = true
+		case "":
+		default:
+			return false
+		}
+	}
+	return tagged
 }

@@ -17,7 +17,7 @@ import (
 
 type candidate struct {
 	cacheTier          int // local Usenet cache preference among eligible Auto choices
-	coverage           int // wanted audio languages (preferLanguageCoverage); 0 when off
+	coverage           int // languageCoverage score (preferLanguageCoverage); 0 when off
 	audioEvidence      core.AudioEvidence
 	media              core.MediaInfo
 	rangeFit           int

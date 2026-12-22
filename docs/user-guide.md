@@ -774,8 +774,9 @@ same group. The menu is laid out the same way, and among the copies of one
 resolution Ether picks the one with the most of the viewer's audio languages.
 Auto, Play and failover follow the same rule within their resolution, so a copy
 with more languages can win over a better encode. A higher resolution is never
-passed over for languages, and a release that only says `MULTi` counts for none
-until Ether has read its audio tracks. The languages come from the viewer's
+passed over for languages. Until Ether has read its audio tracks, a release that
+only says `MULTi` or `DUAL` ranks after copies known to have the viewer's first
+language and before copies known to lack it. The languages come from the viewer's
 audio languages, else the profile's preferred languages. This setting is off by
 default and replaces the other version menu choices while on.
 
