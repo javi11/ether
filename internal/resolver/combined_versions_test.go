@@ -118,6 +118,11 @@ func TestCombinedVersionsMenuLabelsAndTiers(t *testing.T) {
 	if got := resolveID(t, svc, req); got != "uhd" {
 		t.Fatalf("Play = %q, want uhd: more languages must not displace 4K", got)
 	}
+	picked := req
+	picked.Prefer = menu["1080p"].ID
+	if got := resolveID(t, svc, picked); got != "hdboth" {
+		t.Fatalf("picked 1080p played %q, want hdboth", got)
+	}
 }
 
 func TestCombinedVersionsOwnerPinWins(t *testing.T) {
@@ -326,5 +331,23 @@ func TestCombinedVersionsOffRanksSingleLanguageFirst(t *testing.T) {
 	_, menu := menuByLabel(t, svc, req)
 	if menu["1080p"].Release.ID != "hdbest" || resolveID(t, svc, req) != "hdbest" {
 		t.Fatalf("off: 1080p %q, want hdbest", menu["1080p"].Release.ID)
+	}
+}
+
+// A torrent just found uncached stays behind, whatever its languages.
+func TestCombinedVersionsDoesNotPromoteUncached(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.CombinedVersions = true
+	svc := combinedService(t, cfg, nil)
+	torrent := func(id string, langs ...string) candidate {
+		r := langRel(id, langs...)
+		r.Protocol, r.InfoHash = core.ProtocolTorrent, id
+		return candidate{rel: r, langOK: true}
+	}
+	ready, gone := torrent("ready", "english"), torrent("gone", "english", "italian")
+	svc.noteUncachedTorrent(gone.rel)
+	got := svc.preferLanguageCoverage([]candidate{ready, gone}, []string{"english", "italian"}, "en", "", coverageOptions{})
+	if ids := candidateIDs(got); !slices.Equal(ids, []string{"ready", "gone"}) {
+		t.Fatalf("order = %v, want the ready copy first", ids)
 	}
 }

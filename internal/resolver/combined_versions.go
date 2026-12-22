@@ -48,8 +48,12 @@ func (s *Service) applyLanguageCoverage(req core.ResolveRequest, profile core.Qu
 // equivalence checks do not swap in a release with fewer languages.
 func (s *Service) preferLanguageCoverage(ordered []candidate, langs []string, original, pinID string, opts coverageOptions) []candidate {
 	out := slices.Clone(ordered)
+	// Failover moves a torrent just found uncached behind the rest, so it
+	// trades places only with others like it.
+	uncached := make(map[string]bool)
 	for i := range out {
 		out[i].coverage = s.languageCoverage(out[i].rel, langs, original, opts.first)
+		uncached[out[i].rel.ID] = s.recentlyUncachedTorrent(out[i].rel)
 	}
 	grouped := make([]bool, len(out))
 	for i := range out {
@@ -59,7 +63,8 @@ func (s *Service) preferLanguageCoverage(ordered []candidate, langs []string, or
 		slots := []int{i}
 		members := []candidate{out[i]}
 		for j := i + 1; j < len(out); j++ {
-			if grouped[j] || (pinID != "" && out[j].rel.ID == pinID) || !sameCoverageGroup(out[i], out[j], opts) {
+			if grouped[j] || (pinID != "" && out[j].rel.ID == pinID) ||
+				uncached[out[i].rel.ID] != uncached[out[j].rel.ID] || !sameCoverageGroup(out[i], out[j], opts) {
 				continue
 			}
 			grouped[j] = true
