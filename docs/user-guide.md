@@ -769,6 +769,16 @@ profile and device that allow 4K to see all five when those copies are available
 The setting is off by default. It takes precedence over extra copies while on.
 You can also set `ETHER_ONE_VERSION_PER_RESOLUTION=true` on the server.
 
+If viewers choose by audio language, turn on **One entry per quality** in the
+same group. The menu is laid out the same way, and among the copies of one
+resolution Ether picks the one with the most of the viewer's audio languages.
+Auto, Play and failover follow the same rule within their resolution, so a copy
+with more languages can win over a better encode. A higher resolution is never
+passed over for languages, and a release that only says `MULTi` counts for none
+until Ether has read its audio tracks. The languages come from the viewer's
+audio languages, else the profile's preferred languages. This setting is off by
+default and replaces the other version menu choices while on.
+
 For finer control, `resolver.sourceVersions` in `config.json` sets each source
 at each resolution to `"offer"`, `"required"` or `"off"` (an omitted cell is
 off), and replaces the single switch when present. Restart Ether after editing

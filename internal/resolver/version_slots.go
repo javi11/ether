@@ -81,7 +81,7 @@ func (s *Service) VersionSlots(ctx context.Context, req core.ResolveRequest, lim
 		if labels && req.ResumePlayback {
 			s.presentResumeAuto(req, versions)
 		}
-		if !s.resolverCfg().OneVersionPerResolution {
+		if !s.resolverCfg().ResolutionMenu() {
 			versions = s.withMoreVersions(ctx, req, versions)
 		}
 	}()
@@ -106,7 +106,7 @@ func (s *Service) VersionSlots(ctx context.Context, req core.ResolveRequest, lim
 			}
 		}
 		refreshCachedAudio(req.Title, cached)
-		if s.resolverCfg().LanguageVersions {
+		if cfg := s.resolverCfg(); cfg.LanguageVersions && !cfg.CombinedVersions {
 			return cached, nil
 		}
 		slots, err := s.versionSlots(ctx, req, limit, false)
@@ -540,7 +540,7 @@ func (s *Service) versionSlotsWithResults(ctx context.Context, req core.ResolveR
 	slots, picks := s.menuSlotPicks(profile, req, limit, langVersions, candidates, auto, titleVC)
 	out := make([]core.ReleaseVariant, 0, len(slots))
 	wanted := wantedAudio(profile, req.User, s.catalogLanguage())
-	onePerResolution := s.resolverCfg().OneVersionPerResolution
+	onePerResolution := s.resolverCfg().ResolutionMenu()
 	for i, slot := range slots {
 		placeholder := i >= len(picks) || picks[i].ID == ""
 		if i != 0 && placeholder && searchWarm {
@@ -676,7 +676,7 @@ func (s *Service) configuredSlots(profile core.QualityProfile, caps core.ClientC
 			add(versionSlot{Kind: "language", Language: lang})
 		}
 	}
-	if !cfg.OneVersionPerResolution && !cfg.AlternativesPerResolution && !perSource {
+	if !cfg.ResolutionMenu() && !cfg.AlternativesPerResolution && !perSource {
 		addLanguages()
 		for n := 0; n < alts; n++ {
 			add(versionSlot{Kind: "alternative", Ordinal: n})
@@ -705,7 +705,7 @@ func (s *Service) configuredSlots(profile core.QualityProfile, caps core.ClientC
 			heights = append(heights, h)
 		}
 	}
-	if cfg.OneVersionPerResolution {
+	if cfg.ResolutionMenu() {
 		for _, h := range append(heights, 480) {
 			add(versionSlot{Kind: "resolution", Height: h})
 		}

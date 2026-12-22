@@ -422,6 +422,7 @@ function defaultConfig(remoteBudgetDemo = false): EtherConfig {
       searchCacheTtl: "6h0m0s",
       unavailableCooloff: "24h0m0s",
       maxCandidates: 3,
+      combinedVersions: false,
       oneVersionPerResolution: false,
       sameQualityAlternatives: 1,
       offerHigherVersions: false,

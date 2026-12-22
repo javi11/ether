@@ -1,0 +1,330 @@
+package resolver
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/braedonsaunders/ether/internal/config"
+	"github.com/braedonsaunders/ether/internal/core"
+)
+
+func combinedReleases() []core.Release {
+	return []core.Release{
+		rel("uhd", "The.Signal.1999.2160p.UHD.BluRay.REMUX.HEVC.TrueHD.7.1-TOP", 60000),
+		rel("hdbest", "The.Signal.1999.1080p.BluRay.x265.DTS-HD.MA.5.1-ONE", 16000),
+		rel("hdboth", "The.Signal.1999.1080p.HDTV.x264.ITA.ENG-TWO", 4000),
+		rel("hdita", "The.Signal.1999.1080p.HDTV.x264.ITA-THREE", 3000),
+	}
+}
+
+func combinedTitle() *core.Title {
+	title := matrixTitle()
+	title.Language = "en"
+	return title
+}
+
+func combinedService(t *testing.T, cfg config.Config, releases []core.Release) *Service {
+	t.Helper()
+	svc := New(&fakeIndexer{releases: releases}, fakeHealth{}, nil, cfg, Options{})
+	t.Cleanup(func() { svc.Close() })
+	return svc
+}
+
+func combinedRequest(langs ...string) core.ResolveRequest {
+	return core.ResolveRequest{Title: combinedTitle(), Client: appleTVCaps(), User: &core.User{ID: 7, AudioLanguages: langs}}
+}
+
+func menuByLabel(t *testing.T, svc *Service, req core.ResolveRequest) ([]string, map[string]core.ReleaseVariant) {
+	t.Helper()
+	vs, err := svc.Variants(context.Background(), req, core.MaxVariants)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := make([]string, 0, len(vs))
+	if len(vs) == 0 || !vs[0].Auto {
+		t.Fatalf("menu has no Auto: %+v", vs)
+	}
+	byLabel := map[string]core.ReleaseVariant{}
+	for _, v := range vs {
+		labels = append(labels, v.Label)
+		byLabel[v.Label] = v
+	}
+	// Outside the resolution menu Auto's label also names its release.
+	byLabel["Auto"] = vs[0]
+	return labels, byLabel
+}
+
+func resolveID(t *testing.T, svc *Service, req core.ResolveRequest) string {
+	t.Helper()
+	res, err := svc.Resolve(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Release.ID
+}
+
+// The menu pick and the played release agree, for the 1080p slot and Auto.
+func TestCombinedVersionsMenuAndPlay(t *testing.T) {
+	releases := []core.Release{combinedReleases()[1], combinedReleases()[2], combinedReleases()[3]}
+	for _, protocol := range []core.Protocol{"vela", "plex", "jellyfin"} {
+		cfg := testCfg()
+		cfg.Resolver.CombinedVersions = true
+		svc := combinedService(t, cfg, releases)
+		req := combinedRequest("en", "it")
+		req.Client.Protocol = protocol
+		if _, err := svc.Resolve(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+		_, menu := menuByLabel(t, svc, req)
+		if got := menu["1080p"].Release.ID; got != "hdboth" {
+			t.Fatalf("%s: 1080p slot = %q, want hdboth", protocol, got)
+		}
+		auto := menu["Auto"].Release.ID
+		if auto != "hdboth" {
+			t.Fatalf("%s: menu Auto = %q, want hdboth", protocol, auto)
+		}
+		if got := resolveID(t, svc, req); got != auto {
+			t.Fatalf("%s: Play = %q, menu Auto = %q", protocol, got, auto)
+		}
+		picked := req
+		picked.Prefer = menu["1080p"].ID
+		if got := resolveID(t, svc, picked); got != "hdboth" {
+			t.Fatalf("%s: picked 1080p played %q", protocol, got)
+		}
+	}
+}
+
+func TestCombinedVersionsMenuLabelsAndTiers(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.CombinedVersions = true
+	cfg.Resolver.LanguageVersions = true
+	cfg.Resolver.SameQualityAlternatives = 3
+	svc := combinedService(t, cfg, combinedReleases())
+	req := combinedRequest("en", "it")
+	primeSearchCache(t, svc, appleTVCaps())
+	labels, menu := menuByLabel(t, svc, req)
+	if want := []string{"Auto", "4K UHD", "1080p"}; !slices.Equal(labels, want) {
+		t.Fatalf("labels = %v, want %v", labels, want)
+	}
+	for _, v := range menu {
+		if core.VersionSlotLanguage(v.ID) != "" {
+			t.Fatalf("language entry in combined mode: %+v", v)
+		}
+	}
+	if menu["Auto"].Release.ID != "uhd" || menu["1080p"].Release.ID != "hdboth" {
+		t.Fatalf("auto %q 1080p %q", menu["Auto"].Release.ID, menu["1080p"].Release.ID)
+	}
+	if got := resolveID(t, svc, req); got != "uhd" {
+		t.Fatalf("Play = %q, want uhd: more languages must not displace 4K", got)
+	}
+}
+
+func TestCombinedVersionsOwnerPinWins(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.CombinedVersions = true
+	releases := combinedReleases()[1:]
+	svc := combinedService(t, cfg, releases)
+	req := combinedRequest("en", "it")
+	primeSearchCache(t, svc, appleTVCaps())
+	ranked, _, err := svc.rankCandidatesLocal(t.Context(), req, svc.cachedSearchRequest(req.Title),
+		SelectProfile(cfg.Quality, req.Client, req.User), releases, nil, "hdbest", false)
+	if err != nil || len(ranked) == 0 || ranked[0].rel.ID != "hdbest" {
+		t.Fatalf("pinned release moved: %+v, %v", candidateIDs(ranked), err)
+	}
+}
+
+// Changing the setting or the viewer's languages never serves an order
+// cached for another one.
+func TestCombinedVersionsNotServedFromCache(t *testing.T) {
+	cfg := testCfg()
+	svc := combinedService(t, cfg, combinedReleases()[1:])
+	req := combinedRequest("en", "it")
+	req.Client.Protocol = "vela"
+	// A Play hands its ranking to the menu only from a playback search.
+	ctx := core.WithIndexerPurpose(t.Context(), core.IndexerPurposePlayback)
+	play := func() (string, string) {
+		res, err := svc.Resolve(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := res.Release.ID
+		if len(svc.versionRankings) == 0 {
+			t.Fatal("Play cached no ranking, so this test misses the cached path")
+		}
+		_, menu := menuByLabel(t, svc, req)
+		return id, menu["Auto"].Release.ID
+	}
+	offPlay, offAuto := play()
+	if offPlay != "hdbest" || offAuto != "hdbest" {
+		t.Fatalf("off: play %q auto %q, want hdbest", offPlay, offAuto)
+	}
+	cfg.Resolver.CombinedVersions = true
+	svc.UpdateConfig(cfg)
+	if p, a := play(); p != "hdboth" || a != "hdboth" {
+		t.Fatalf("on: play %q auto %q, want hdboth", p, a)
+	}
+	// The second read is served by the cached ranking.
+	if p, a := play(); p != "hdboth" || a != "hdboth" {
+		t.Fatalf("on, cached: play %q auto %q, want hdboth", p, a)
+	}
+	req.User = &core.User{ID: 8, AudioLanguages: []string{"it"}}
+	if p, a := play(); p == "hdbest" || a != p {
+		t.Fatalf("italian viewer: play %q auto %q", p, a)
+	}
+}
+
+func TestPreferLanguageCoverage(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.CombinedVersions = true
+	svc := combinedService(t, cfg, nil)
+	cand := func(id string, height int, langs ...string) candidate {
+		r := langRel(id, langs...)
+		r.Info.Height = height
+		return candidate{rel: r, langOK: true}
+	}
+	uhd := cand("uhd", 2160, "english")
+	one := cand("one", 1080, "english")
+	both := cand("both", 1080, "english", "italian")
+	for _, tc := range []struct {
+		name     string
+		in       []candidate
+		langs    []string
+		original string
+		pin      string
+		opts     coverageOptions
+		want     []string
+	}{
+		{name: "more languages wins", in: []candidate{one, both}, want: []string{"both", "one"}},
+		{name: "tie keeps rank", in: []candidate{both, cand("both2", 1080, "italian", "english")}, want: []string{"both", "both2"}},
+		{name: "bare multi covers nothing", in: []candidate{one, cand("multi", 1080, "multi")}, want: []string{"one", "multi"}},
+		{name: "resolutions never swap", in: []candidate{uhd, one, both}, want: []string{"uhd", "both", "one"}},
+		{name: "slots of other tiers stay", in: []candidate{one, uhd, both}, want: []string{"both", "uhd", "one"}},
+		{name: "pin stays", in: []candidate{one, both}, pin: "one", want: []string{"one", "both"}},
+		{
+			name:  "first language beats count",
+			in:    []candidate{one, cand("others", 1080, "spanish", "french")},
+			langs: []string{"english", "spanish", "french"}, want: []string{"one", "others"},
+		},
+		{
+			name:  "no first language reorders by count",
+			in:    []candidate{cand("es", 1080, "spanish"), cand("esfr", 1080, "spanish", "french")},
+			langs: []string{"english", "spanish", "french"}, want: []string{"esfr", "es"},
+		},
+		{
+			name: "ranking's first language is kept",
+			in:   []candidate{cand("de", 1080, "german"), both},
+			opts: coverageOptions{first: "german"}, want: []string{"de", "both"},
+		},
+		{
+			name: "preferred language tier does not block dual audio",
+			in: func() []candidate {
+				a := one
+				a.trackPreference = 1
+				return []candidate{a, both}
+			}(),
+			want: []string{"both", "one"},
+		},
+		{
+			name: "original audio preference is kept",
+			in: func() []candidate {
+				ja := cand("ja", 1080, "japanese")
+				ja.trackPreference = confirmedOriginalPreference
+				return []candidate{ja, both}
+			}(),
+			original: "ja", opts: coverageOptions{preferOriginal: true}, want: []string{"ja", "both"},
+		},
+		{
+			name: "unaccepted audio does not trade",
+			in: func() []candidate {
+				b := both
+				b.langOK = false
+				return []candidate{one, b}
+			}(),
+			want: []string{"one", "both"},
+		},
+		{
+			name: "video encode does not beat a copy",
+			in: func() []candidate {
+				b := both
+				b.videoPenalty = 1
+				return []candidate{one, b}
+			}(),
+			want: []string{"one", "both"},
+		},
+		{
+			name: "another cut does not trade",
+			in: func() []candidate {
+				b := both
+				b.rel.Info.Edition = "Director's Cut"
+				return []candidate{one, b}
+			}(),
+			want: []string{"one", "both"},
+		},
+	} {
+		langs := tc.langs
+		if langs == nil {
+			langs = []string{"english", "italian"}
+		}
+		original := tc.original
+		if original == "" {
+			original = "en"
+		}
+		before := candidateIDs(tc.in)
+		got := svc.preferLanguageCoverage(tc.in, langs, original, tc.pin, tc.opts)
+		if ids := candidateIDs(got); !slices.Equal(ids, tc.want) {
+			t.Errorf("%s: order = %v, want %v", tc.name, ids, tc.want)
+		}
+		if after := candidateIDs(tc.in); !slices.Equal(before, after) {
+			t.Errorf("%s: input mutated: %v", tc.name, after)
+		}
+	}
+}
+
+func TestCombinedVersionsOffKeepsOrder(t *testing.T) {
+	svc := combinedService(t, testCfg(), nil)
+	in := []candidate{{rel: langRel("one", "english")}, {rel: langRel("both", "english", "italian")}}
+	got := svc.applyLanguageCoverage(combinedRequest("en", "it"), core.QualityProfile{}, in, "")
+	if ids := candidateIDs(got); !slices.Equal(ids, []string{"one", "both"}) {
+		t.Fatalf("off changed the order: %v", ids)
+	}
+}
+
+func TestCombinedLanguages(t *testing.T) {
+	user := &core.User{AudioLanguages: []string{"en", "it", "fr", "de"}}
+	cfg := testCfg()
+	cfg.Resolver.LanguageVersions = true
+	if got := combinedService(t, cfg, nil).combinedLanguages(core.QualityProfile{}, user); got != nil {
+		t.Fatalf("off by default, got %v", got)
+	}
+	cfg.Resolver.CombinedVersions = true
+	svc := combinedService(t, cfg, nil)
+	if got, want := svc.combinedLanguages(core.QualityProfile{}, user), []string{"english", "italian", "french", "german"}; !slices.Equal(got, want) {
+		t.Fatalf("languages = %v, want uncapped %v", got, want)
+	}
+	if got := svc.languageVersionLanguages(core.QualityProfile{}, user); got != nil {
+		t.Fatalf("combined mode offers no language versions, got %v", got)
+	}
+}
+
+func candidateIDs(cands []candidate) []string {
+	ids := make([]string, 0, len(cands))
+	for _, c := range cands {
+		ids = append(ids, c.rel.ID)
+	}
+	return ids
+}
+
+// The control for the tests above: without the setting the dual-language
+// copy does not rank first, so only coverage can explain the other picks.
+func TestCombinedVersionsOffRanksSingleLanguageFirst(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.OneVersionPerResolution = true
+	svc := combinedService(t, cfg, combinedReleases()[1:])
+	req := combinedRequest("en", "it")
+	primeSearchCache(t, svc, appleTVCaps())
+	_, menu := menuByLabel(t, svc, req)
+	if menu["1080p"].Release.ID != "hdbest" || resolveID(t, svc, req) != "hdbest" {
+		t.Fatalf("off: 1080p %q, want hdbest", menu["1080p"].Release.ID)
+	}
+}

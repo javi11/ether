@@ -92,6 +92,28 @@ export const entries: Record<string, Explain> = {
   },
 
   // ---- Releases > Profiles > Version menu (schema fields) ---------------------
+  combinedVersions: {
+    get label() {
+      return t("One entry per quality");
+    },
+    get summary() {
+      return t(
+        "Show Auto and one copy at each available resolution, choosing the copy with the most of the viewer's audio languages. This replaces the other version menu choices.",
+      );
+    },
+    get what() {
+      return t(
+        "Auto stays first, followed by one copy each at 4K, 1080p, 720p and standard definition when available. Among copies of one resolution, the one with the most of the viewer's audio languages wins, so it can beat a better encode. Auto and Play follow the same rule.",
+      );
+    },
+    get default() {
+      return t("Off");
+    },
+    tier: "essential",
+    config: "resolver.combinedVersions",
+    aliases: ["one copy", "dub", "dual audio", "audio language", "versions menu"],
+    related: ["oneVersionPerResolution", "offerHigherVersions"],
+  },
   oneVersionPerResolution: {
     get label() {
       return t("One version per resolution");

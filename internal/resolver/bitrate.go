@@ -148,7 +148,7 @@ func sameQuality(a, b candidate) bool {
 	return core.SameReleaseCut(a.rel.Info, b.rel.Info) &&
 		releaseparse.IsStereo(a.rel.Info.Stereo3D) == releaseparse.IsStereo(b.rel.Info.Stereo3D) &&
 		samePreferenceTier(a, b) && releasepolicy.Equivalent(a.policy, b.policy) && pluginKeysEqual(a, b) &&
-		sameTier(a, b) &&
+		sameTier(a, b) && a.coverage == b.coverage &&
 		sourceClass(a.rel.Info.Source) == sourceClass(b.rel.Info.Source)
 }
 

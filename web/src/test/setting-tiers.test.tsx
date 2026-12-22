@@ -138,6 +138,25 @@ describe("setting tiers", () => {
     expect(screen.getByLabelText("Offer alternatives at every resolution")).toBeVisible();
   });
 
+  it("hides the other version choices while one entry per quality is on", async () => {
+    renderApp(settingHref("/releases/profiles", "sameQualityAlternatives"), {}, (fake) => {
+      fake.state.config.resolver.combinedVersions = true;
+    });
+    const combined = await screen.findByRole("switch", { name: "One entry per quality" }, WAIT);
+    expect(combined).toBeChecked();
+    await waitFor(() =>
+      expect(document.querySelector(".setting-focus")).toContainElement(combined),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Show all" }, WAIT));
+    expect(screen.queryByLabelText("One version per resolution")).toBeNull();
+    expect(screen.queryByLabelText("Same-quality versions to offer")).toBeNull();
+    expect(screen.queryByLabelText("Offer a version in each audio language")).toBeNull();
+    fireEvent.click(combined);
+    expect(screen.getByLabelText("One version per resolution")).toBeVisible();
+    expect(screen.getByLabelText("Same-quality versions to offer")).toHaveValue(1);
+    expect(screen.getByLabelText("Offer a version in each audio language")).toBeVisible();
+  });
+
   it("jumps to a setting lifted out of More options", async () => {
     renderApp(settingHref("/playback/transcoding", "maxStreams"));
     expect(await screen.findByLabelText("Server-wide limit", {}, WAIT)).toBeVisible();

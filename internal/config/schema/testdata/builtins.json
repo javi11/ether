@@ -632,6 +632,16 @@
           "fields": [
             {
               "help": {
+                "source": "Show Auto and one copy at each available resolution, choosing the copy with the most of the viewer's audio languages. This replaces the other version menu choices."
+              },
+              "key": "combinedVersions",
+              "kind": "bool",
+              "label": {
+                "source": "One entry per quality"
+              }
+            },
+            {
+              "help": {
                 "source": "Show Auto and one copy at each available resolution. This takes the place of extra copies in the version menu."
               },
               "key": "oneVersionPerResolution",

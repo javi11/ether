@@ -2300,6 +2300,7 @@ func (s *Service) resolvePass(ctx context.Context, req core.ResolveRequest, prof
 		s.preferReadyVelaVideoCopy(ctx, req, cands, &trace)
 		s.preferCachedUsenetPeers(ctx, req, cands)
 	}
+	cands = s.applyLanguageCoverage(req, profile, cands, pinID)
 	early.attach(cands)
 	// A viewer's pick of a listed release (Jellyfin and Emby open a picked
 	// version as the exact release the menu showed) reuses a check run
@@ -2404,6 +2405,7 @@ func (s *Service) resolvePass(ctx context.Context, req core.ResolveRequest, prof
 		rankAutoVideoCopy(cands)
 		preferScreenFit(cands, req)
 	}
+	cands = s.applyLanguageCoverage(req, profile, cands, pinID)
 	if screenHeight == 0 && shareWarmPick && !warming && playbackSearch(ctx) && titleVC == nil && pin == nil && showVC == nil &&
 		!forgotten && !retry && !channelAvailabilityCheck(ctx) && !rcfg.OptimisticStart {
 		if res := s.reuseWarmPick(ctx, warmKey, cands, inconclusive, &trace, profileIdentity); res != nil {
@@ -2536,6 +2538,7 @@ func (s *Service) resolvePass(ctx context.Context, req core.ResolveRequest, prof
 		batch = s.prepareSources(ctx, batch, req.Title, &trace, &checks)
 		rankAutoVideoCopy(batch)
 		preferScreenFit(batch, early.req)
+		batch = s.applyLanguageCoverage(req, profile, batch, pinID)
 		batch = groupRepostCandidates(batch)
 		trace.SourcePreparationDuration += time.Since(at)
 		cands = append(cands, batch...)
@@ -3571,7 +3574,8 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 	}
 	if menu && reuseRanking && ctx.Value(usenetRoutingKey{}) == nil {
 		if ranked, ok := s.readVersionRanking(rankKey, results); ok {
-			return rankDevicePlayback(ranked, env.rcfg.PreferDirectVersions, pinID, true, nil, mobileAuto(req.Client)), false, titleRej, nil
+			ranked = rankDevicePlayback(ranked, env.rcfg.PreferDirectVersions, pinID, true, nil, mobileAuto(req.Client))
+			return s.applyLanguageCoverage(req, profile, ranked, pinID), false, titleRej, nil
 		}
 	}
 	policy, hot, exclude, rcfg, wanted, accepted := env.policy, env.hot, env.exclude, env.rcfg, env.wanted, env.accepted
@@ -3836,7 +3840,7 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		}
 		videoPenalty, audio, native := 0, audioUnknown, false
 		if (reason == "" || (videoOff && reason == ReasonAboveProfileMaxResolution)) &&
-			(autoStereo || videoOff || rcfg.PreferDirectVersions != "off" || menu || captureRanking || req.Client.PreferredSourceHeight >= 720) {
+			(autoStereo || videoOff || rcfg.PreferDirectVersions != "off" || rcfg.CombinedVersions || menu || captureRanking || req.Client.PreferredSourceHeight >= 720) {
 			videoPenalty, audio, native = releaseDevicePenalties(rel, t, deviceCaps, deviceRemoteCap, probe, probed, rcfg.PreferDirectVersions != "off", wanted, copyOptions)
 			// The original-file route needs probed media. A matching declaration
 			// keeps an estimated release eligible until those facts are available.
@@ -4210,6 +4214,8 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 			return hot.Match(r, c, verifiedIDs[r.ID])
 		}
 	}
+	// Before the probe cap, so the cap keeps the releases that will lead.
+	ordered = s.applyLanguageCoverage(req, profile, ordered, pinID)
 	ordered, capped := capUnverifiedAudioCandidates(ordered, results, sreq, exclude, policy, capCtx, profile, t, trace)
 	if capped {
 		clientRejected = true
@@ -4223,6 +4229,8 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 	if pinID == "" && !inferAddonOrder {
 		preferScreenFit(ordered, req)
 	}
+	// The cache, copy and screen passes above only break coverage ties.
+	ordered = s.applyLanguageCoverage(req, profile, ordered, pinID)
 	return ordered, clientRejected, titleRej, nil
 }
 

@@ -759,6 +759,10 @@ type Resolver struct {
 	SameQualityAlternatives int `json:"sameQualityAlternatives"`
 	// OneVersionPerResolution replaces the extra menu choices with one per tier.
 	OneVersionPerResolution bool `json:"oneVersionPerResolution"`
+	// CombinedVersions shows the OneVersionPerResolution menu and, among
+	// releases of one resolution, picks the one with the most wanted audio
+	// languages, for the menu, Auto, Play and failover alike.
+	CombinedVersions bool `json:"combinedVersions"`
 	// AlternativesPerResolution distributes the alternative count across
 	// available resolutions while retaining Auto and the shared menu cap.
 	AlternativesPerResolution bool `json:"alternativesPerResolution,omitempty"`

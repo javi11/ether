@@ -626,6 +626,7 @@ export interface EtherConfig {
     searchCacheTtl: string;
     unavailableCooloff: string;
     maxCandidates: number;
+    combinedVersions?: boolean;
     oneVersionPerResolution?: boolean;
     sameQualityAlternatives: number;
     alternativesPerResolution?: boolean;

@@ -37,7 +37,11 @@ export type FieldVisibility = { key: string } & (
   { equals: unknown; in?: never } | { in: unknown[]; equals?: never }
 );
 
-export type FieldDef = { environmentLock?: string; visibleWhen?: FieldVisibility } & (
+export type FieldDef = {
+  environmentLock?: string;
+  /** Several conditions must all hold. */
+  visibleWhen?: FieldVisibility | FieldVisibility[];
+} & (
   | { key: string; label: string; help?: ReactNode; kind: "group"; fields: FieldDef[] }
   | {
       key: string;
@@ -456,8 +460,7 @@ export function SchemaField(props: {
     (external && boot?.capabilities?.["external-commands"] === false)
   )
     return null;
-  const condition = props.def.visibleWhen;
-  if (condition) {
+  for (const condition of [props.def.visibleWhen ?? []].flat()) {
     const { formValues } = props;
     if (!formValues || !Object.hasOwn(formValues, condition.key)) return null;
     const actual = formValues[condition.key];

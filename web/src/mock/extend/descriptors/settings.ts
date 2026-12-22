@@ -678,6 +678,15 @@ export const descriptors: Descriptor<SettingsSchemaMeta>[] = [
             },
             fields: [
               {
+                key: "combinedVersions",
+                label: { source: "One entry per quality" },
+                help: {
+                  source:
+                    "Show Auto and one copy at each available resolution, choosing the copy with the most of the viewer's audio languages. This replaces the other version menu choices.",
+                },
+                kind: "bool",
+              },
+              {
                 key: "oneVersionPerResolution",
                 label: { source: "One version per resolution" },
                 help: {

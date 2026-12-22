@@ -93,6 +93,7 @@ func Builtins() []Builtin {
 		// PLAY_VERSIONS
 		{ID: "playVersions", ConfigKey: "resolver", Label: extend.T("Versions in the app"), Schema: Schema{Groups: []Group{
 			{Title: extend.T("Versions in the app"), Description: extend.T("Extra copies of the same picture, after Auto."), Fields: []Field{
+				{Key: "combinedVersions", Label: extend.T("One entry per quality"), Kind: KindBool, Help: extend.T("Show Auto and one copy at each available resolution, choosing the copy with the most of the viewer's audio languages. This replaces the other version menu choices.")},
 				{Key: "oneVersionPerResolution", Label: extend.T("One version per resolution"), Kind: KindBool, Help: extend.T("Show Auto and one copy at each available resolution. This takes the place of extra copies in the version menu.")},
 				{Key: "sameQualityAlternatives", Label: extend.T("Same-quality versions to offer"), Kind: KindNumber, Help: extend.T("Listed after Auto in the app's version menu."), Min: F(0), Max: F(core.MaxSameQualityAlternatives), Step: F(1)},
 				{Key: "alternativesPerResolution", Label: extend.T("Offer alternatives at every resolution"), Kind: KindBool, Help: extend.T("Apply the alternatives count to each available resolution, up to seven versions total. Auto stays first; profile and device limits still apply.")},

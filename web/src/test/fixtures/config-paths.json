@@ -326,6 +326,7 @@
   "resolver.alternativesPerSource",
   "resolver.blockedGroups",
   "resolver.blockedTerms",
+  "resolver.combinedVersions",
   "resolver.customFormats",
   "resolver.hardSubtitles",
   "resolver.healthRace",

@@ -89,6 +89,12 @@ func (s SourceVersions) Invalid() string {
 	return ""
 }
 
+// ResolutionMenu reports whether Play Version lists Auto and one version
+// per resolution.
+func (r Resolver) ResolutionMenu() bool {
+	return r.OneVersionPerResolution || r.CombinedVersions
+}
+
 // SourceVersionPlan is the effective per-source matrix and whether any
 // per-source reservation applies. An explicit SourceVersions wins (even all
 // off); otherwise the earlier AlternativesPerSource switch means "offer every

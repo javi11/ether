@@ -149,6 +149,7 @@
       "maxCandidates": 3,
       "sameQualityAlternatives": 1,
       "oneVersionPerResolution": false,
+      "combinedVersions": false,
       "preferDirectVersions": "prefer",
       "offerHigherVersions": false,
       "blockedGroups": null,

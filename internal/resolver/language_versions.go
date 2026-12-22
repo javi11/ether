@@ -12,15 +12,35 @@ import (
 const maxLanguageVersions = 3
 
 // languageVersionLanguages lists the audio languages Play Version offers
-// a version for when resolver.languageVersions is on: the viewer's own
-// ordered audio languages, else the profile's preferred languages, else
-// what ranking already wants. Nil when the setting is off. A profile
-// that requires one language offers only that language, since ranking
-// rejects every other release anyway.
+// a version for when resolver.languageVersions is on, at most
+// maxLanguageVersions. Nil when the setting is off, and in combined mode,
+// which has no per-language entries.
 func (s *Service) languageVersionLanguages(profile core.QualityProfile, user *core.User) []string {
-	if !s.resolverCfg().LanguageVersions {
+	cfg := s.resolverCfg()
+	if !cfg.LanguageVersions || cfg.CombinedVersions {
 		return nil
 	}
+	langs := s.viewerAudioLanguages(profile, user)
+	if len(langs) > maxLanguageVersions {
+		langs = langs[:maxLanguageVersions]
+	}
+	return langs
+}
+
+// combinedLanguages lists the audio languages releases are compared by
+// when resolver.combinedVersions is on. Nil when it is off.
+func (s *Service) combinedLanguages(profile core.QualityProfile, user *core.User) []string {
+	if !s.resolverCfg().CombinedVersions {
+		return nil
+	}
+	return s.viewerAudioLanguages(profile, user)
+}
+
+// viewerAudioLanguages is the viewer's own ordered audio languages, else
+// the profile's preferred languages, else what ranking already wants. A
+// profile that requires one language yields only that one, since ranking
+// rejects every other release anyway.
+func (s *Service) viewerAudioLanguages(profile core.QualityProfile, user *core.User) []string {
 	if lang := profileRequiredLanguage(profile); lang != "" {
 		return []string{lang}
 	}
@@ -33,11 +53,7 @@ func (s *Service) languageVersionLanguages(profile core.QualityProfile, user *co
 	default:
 		src = wantedAudio(profile, user, s.catalogLanguage())
 	}
-	langs := normalizeWantedLanguages(src)
-	if len(langs) > maxLanguageVersions {
-		langs = langs[:maxLanguageVersions]
-	}
-	return langs
+	return normalizeWantedLanguages(src)
 }
 
 func languageCovered(languages []string, lang string) bool {

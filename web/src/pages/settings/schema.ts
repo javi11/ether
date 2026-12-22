@@ -449,9 +449,18 @@ export const PLAY_VERSIONS: FieldGroup[] = localized(() => [
     description: t("Extra copies of the same picture, after Auto."),
     fields: [
       {
+        key: "combinedVersions",
+        label: t("One entry per quality"),
+        kind: "bool",
+        help: t(
+          "Show Auto and one copy at each available resolution, choosing the copy with the most of the viewer's audio languages. This replaces the other version menu choices.",
+        ),
+      },
+      {
         key: "oneVersionPerResolution",
         label: t("One version per resolution"),
         kind: "bool",
+        visibleWhen: { key: "combinedVersions", equals: false },
         help: t(
           "Show Auto and one copy at each available resolution. This takes the place of extra copies in the version menu.",
         ),
@@ -460,7 +469,10 @@ export const PLAY_VERSIONS: FieldGroup[] = localized(() => [
         key: "sameQualityAlternatives",
         label: t("Same-quality versions to offer"),
         kind: "number",
-        visibleWhen: { key: "oneVersionPerResolution", equals: false },
+        visibleWhen: [
+          { key: "combinedVersions", equals: false },
+          { key: "oneVersionPerResolution", equals: false },
+        ],
         min: 0,
         max: 5,
         step: 1,
@@ -470,7 +482,10 @@ export const PLAY_VERSIONS: FieldGroup[] = localized(() => [
         key: "alternativesPerResolution",
         label: t("Offer alternatives at every resolution"),
         kind: "bool",
-        visibleWhen: { key: "oneVersionPerResolution", equals: false },
+        visibleWhen: [
+          { key: "combinedVersions", equals: false },
+          { key: "oneVersionPerResolution", equals: false },
+        ],
         help: t(
           "Apply the alternatives count to each available resolution, up to seven versions total. Auto stays first; profile and device limits still apply.",
         ),
@@ -479,6 +494,7 @@ export const PLAY_VERSIONS: FieldGroup[] = localized(() => [
         key: "languageVersions",
         label: t("Offer a version in each audio language"),
         kind: "bool",
+        visibleWhen: { key: "combinedVersions", equals: false },
         help: t(
           "After Auto, the version menu adds the best copy it can find in each of the viewer's other audio languages, up to three. Auto does not change.",
         ),
