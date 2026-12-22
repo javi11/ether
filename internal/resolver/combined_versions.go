@@ -28,6 +28,33 @@ type coverageOptions struct {
 	backingOff bool // every Usenet provider is backing off
 }
 
+// resolutionPick is the release a resolution slot offers: the first in ranked
+// that fits. With resolver.combinedVersions on, torrents just found uncached
+// are passed over, except the owner's pin, unless nothing else fits.
+func (s *Service) resolutionPick(slot versionSlot, ranked []candidate, title *core.Title) core.Release {
+	combined := s.resolverCfg().CombinedVersions
+	pinID := ""
+	if combined && title != nil {
+		if pin, ok := s.PinFor(title.Key); ok {
+			pinID = pin.Release.ID
+		}
+	}
+	var fallback core.Release
+	for _, c := range ranked {
+		r := c.rel
+		if !slot.matchesResolution(r.Info) {
+			continue
+		}
+		if !combined || (pinID != "" && r.ID == pinID) || !s.recentlyUncachedTorrent(r) {
+			return r
+		}
+		if fallback.ID == "" {
+			fallback = r
+		}
+	}
+	return fallback
+}
+
 // applyLanguageCoverage is preferLanguageCoverage for one request. It
 // returns cands unchanged when resolver.combinedVersions is off.
 func (s *Service) applyLanguageCoverage(req core.ResolveRequest, profile core.QualityProfile, cands []candidate, pinID string) []candidate {

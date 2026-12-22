@@ -375,6 +375,11 @@ func (s *Service) validateOne(ctx context.Context, rel core.Release) (result val
 			!errors.Is(v.err, core.ErrDebridThrottled) &&
 			!errors.Is(v.err, core.ErrDebridAddPaced) {
 			s.noteUncachedTorrent(rel)
+			// A viewer's failed pick re-ranks saved menus; a background
+			// check's miss does not.
+			if exactCheck && core.ExplicitPlay(ctx) && s.resolverCfg().CombinedVersions {
+				s.RefreshDetailVariants()
+			}
 		}
 	}
 	if v.err == nil {

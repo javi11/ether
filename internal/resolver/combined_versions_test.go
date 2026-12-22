@@ -3,7 +3,9 @@ package resolver
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
@@ -416,5 +418,188 @@ func TestCombinedVersionsDoesNotPromoteUncached(t *testing.T) {
 	got := svc.preferLanguageCoverage([]candidate{ready, gone}, []string{"english", "italian"}, "en", "", coverageOptions{})
 	if ids := candidateIDs(got); !slices.Equal(ids, []string{"ready", "gone"}) {
 		t.Fatalf("order = %v, want the ready copy first", ids)
+	}
+}
+
+// uncachedIndexer reports the listed releases as not cached on the debrid
+// service.
+type uncachedIndexer struct {
+	*fakeIndexer
+	gone map[string]bool
+}
+
+func (f uncachedIndexer) FetchNZB(ctx context.Context, r core.Release) ([]byte, error) {
+	if f.gone[r.ID] {
+		return nil, core.ErrNotCached
+	}
+	return f.fakeIndexer.FetchNZB(ctx, r)
+}
+
+// uncachedPair is two 1080p torrents with the same audio; best ranks first.
+func uncachedPair() (best, other core.Release) {
+	mk := func(id, name string, mb int64) core.Release {
+		r := rel(id, name, mb)
+		r.Protocol, r.InfoHash = core.ProtocolTorrent, id
+		return r
+	}
+	return mk("aaaa", "The.Signal.1999.1080p.BluRay.x265.DTS-HD.MA.5.1.ITA.ENG-ONE", 12000),
+		mk("bbbb", "The.Signal.1999.1080p.WEB-DL.x264.ITA.ENG-TWO", 8000)
+}
+
+// uncachedService serves uncachedPair with a primed search and a clock the
+// returned function moves forward.
+func uncachedService(t *testing.T, combined bool, gone ...string) (*Service, core.ResolveRequest, func(time.Duration)) {
+	t.Helper()
+	cfg := testCfg()
+	cfg.Resolver.CombinedVersions = combined
+	cfg.Resolver.OneVersionPerResolution = !combined
+	best, other := uncachedPair()
+	idx := uncachedIndexer{fakeIndexer: &fakeIndexer{releases: []core.Release{best, other}}, gone: map[string]bool{}}
+	for _, id := range gone {
+		idx.gone[id] = true
+	}
+	svc := New(idx, fakeHealth{}, nil, cfg, Options{})
+	t.Cleanup(func() { svc.Close() })
+	start := time.Now()
+	var offset atomic.Int64
+	svc.now = func() time.Time { return start.Add(time.Duration(offset.Load())) }
+	req := combinedRequest("en", "it")
+	req.Client.Protocol = "vela"
+	primeSearchCache(t, svc, appleTVCaps())
+	return svc, req, func(d time.Duration) { offset.Store(int64(d)) }
+}
+
+// noteMiss records what a failed pick of rel leaves behind.
+func noteMiss(svc *Service, req core.ResolveRequest, rel core.Release) {
+	svc.noteUncachedTorrent(rel)
+	svc.noteFailedHealth(versionSourceKey(req.Title.Key, rel.ID))
+}
+
+// The slot offers a ready copy for as long as the miss is remembered, not only
+// while the shorter title-scoped failure lasts.
+func TestCombinedVersionsReplacesUncachedSlot(t *testing.T) {
+	best, other := uncachedPair()
+	svc, req, at := uncachedService(t, true)
+	slot := func(want string) core.ReleaseVariant {
+		t.Helper()
+		_, menu := menuByLabel(t, svc, req)
+		if got := menu["1080p"].Release.ID; got != want {
+			t.Errorf("at %v: 1080p = %q, want %s", svc.now().Format(time.TimeOnly), got, want)
+		}
+		return menu["1080p"]
+	}
+	slot(best.ID)
+	noteMiss(svc, req, best)
+	for _, d := range []time.Duration{3 * time.Minute, 6 * time.Minute} {
+		at(d)
+		picked := req
+		picked.Prefer = slot(other.ID).ID
+		if got := resolveID(t, svc, picked); got != other.ID {
+			t.Errorf("after %v: picked 1080p played %q, want %s", d, got, other.ID)
+		}
+	}
+	at(failedUncachedTTL + time.Minute)
+	primeSearchCache(t, svc, appleTVCaps()) // the first search has expired
+	slot(best.ID)
+}
+
+func TestCombinedVersionsKeepsSlotWhenAllUncached(t *testing.T) {
+	best, other := uncachedPair()
+	svc, req, at := uncachedService(t, true)
+	noteMiss(svc, req, best)
+	noteMiss(svc, req, other)
+	at(3 * time.Minute)
+	_, menu := menuByLabel(t, svc, req)
+	if got := menu["1080p"].Release.ID; got != best.ID {
+		t.Fatalf("1080p = %q, want %s", got, best.ID)
+	}
+}
+
+func TestCombinedVersionsUncachedPinKeepsSlot(t *testing.T) {
+	best, _ := uncachedPair()
+	svc, req, at := uncachedService(t, true)
+	if _, err := svc.Pin(t.Context(), req.Title.Key, req.Title.Title, best, "keep"); err != nil {
+		t.Fatal(err)
+	}
+	noteMiss(svc, req, best)
+	at(3 * time.Minute)
+	_, menu := menuByLabel(t, svc, req)
+	if got := menu["1080p"].Release.ID; got != best.ID {
+		t.Fatalf("1080p = %q, want the pinned %s", got, best.ID)
+	}
+}
+
+func TestCombinedVersionsOffKeepsUncachedSlot(t *testing.T) {
+	best, _ := uncachedPair()
+	svc, req, at := uncachedService(t, false)
+	noteMiss(svc, req, best)
+	at(3 * time.Minute)
+	_, menu := menuByLabel(t, svc, req)
+	if got := menu["1080p"].Release.ID; got != best.ID {
+		t.Fatalf("1080p = %q, want %s", got, best.ID)
+	}
+}
+
+// localSlot waits for the saved menu to list want in the 1080p slot.
+func localSlot(t *testing.T, svc *Service, req core.ResolveRequest, want string) {
+	t.Helper()
+	ctx := core.WithLocalResponse(t.Context())
+	got := ""
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		versions, err := svc.VersionSlots(ctx, req, core.MaxVariants, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range versions {
+			if v.Label == "1080p" {
+				got = v.Release.ID
+			}
+		}
+		if got == want {
+			return
+		}
+	}
+	t.Fatalf("saved menu 1080p = %q, want %s", got, want)
+}
+
+// pickUncached is a Vela pick of a listed release the debrid service turns out
+// not to have.
+func pickUncached(t *testing.T, ctx context.Context, svc *Service, req core.ResolveRequest, release core.Release) {
+	t.Helper()
+	req.Prefer, req.PreferredOnly = release.ID, true
+	_, err := svc.Resolve(core.WithExactReleaseChoice(ctx, release), req)
+	if err == nil || !svc.recentlyUncachedTorrent(release) {
+		t.Fatalf("pick did not find %s uncached: %v", release.ID, err)
+	}
+}
+
+func TestCombinedVersionsFailedPickRefreshesSavedMenu(t *testing.T) {
+	best, other := uncachedPair()
+	svc, req, _ := uncachedService(t, true)
+	// The priming search found both cached; only the pick misses.
+	svc.indexer.(uncachedIndexer).gone[best.ID] = true
+	localSlot(t, svc, req, best.ID)
+	ctx := core.WithIndexerPurpose(core.WithExplicitPlay(t.Context()), core.IndexerPurposePlayback)
+	pickUncached(t, ctx, svc, req, best)
+	localSlot(t, svc, req, other.ID)
+}
+
+// An exact open nobody pressed Play for, such as a queued item's preparation,
+// leaves saved menus alone.
+func TestCombinedVersionsBackgroundMissKeepsSavedMenu(t *testing.T) {
+	best, _ := uncachedPair()
+	svc, req, _ := uncachedService(t, true)
+	svc.indexer.(uncachedIndexer).gone[best.ID] = true
+	localSlot(t, svc, req, best.ID)
+	pickUncached(t, core.WithIndexerPurpose(t.Context(), core.IndexerPurposePlayback), svc, req, best)
+	svc.bgMu.Lock()
+	defer svc.bgMu.Unlock()
+	if len(svc.detailVariants) == 0 {
+		t.Fatal("no saved menu")
+	}
+	for _, v := range svc.detailVariants {
+		if v.until.IsZero() {
+			t.Fatal("background miss expired a saved menu")
+		}
 	}
 }

@@ -954,16 +954,13 @@ func (s *Service) slotPicks(slots []versionSlot, ranked []candidate, auto core.R
 		if out[i].ID != "" {
 			return
 		}
+		// Auto is a playback action. A resolution can show the same source.
+		if slot.Kind == "resolution" {
+			out[i] = s.resolutionPick(slot, ranked, req.Title)
+			return
+		}
 		for _, c := range ranked {
 			r := c.rel
-			// Auto is a playback action. A resolution can show the same source.
-			if slot.Kind == "resolution" {
-				if slot.matchesResolution(r.Info) {
-					out[i] = r
-					return
-				}
-				continue
-			}
 			if containsReleaseFile(picked, r) {
 				continue
 			}
